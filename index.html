@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <title>LUMEN — 복셀 탐험</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: dark;
+      --ground: #000000;
+      --surface: #111111;
+      --raised: #2a2a2a;
+      --border: #2a2a2a;
+      --control: #444444;
+      --text: #ffffff;
+      --muted: #b4b4b4;
+      --faint: #949494;
+      --accent: #4cb3f0;
+      --positive: #8de6c1;
+      --negative: #e5484d;
+      --radius-card: 20px;
+      --radius-control: 999px;
+      --gap: 14px;
+      --pad: 22px;
+      --font: "Inter", "Noto Sans KR", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body { background: var(--ground); color: var(--text); font-family: var(--font); }
+    button { font: inherit; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+    #game { position: fixed; inset: 0; display: block; width: 100%; height: 100%; outline: none; }
+    #hud { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity 180ms ease; }
+    #hud.visible { opacity: 1; }
+    .panel { background: rgba(17, 17, 17, .92); border-radius: 14px; }
+    #topbar { position: absolute; top: 20px; left: 20px; right: 20px; display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 10px 13px; }
+    .brand-mark { width: 28px; height: 32px; flex: none; }
+    .brand-name { font-size: 18px; font-weight: 600; letter-spacing: -.03em; line-height: 1; }
+    .brand-sub { margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1; }
+    #mission { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 11px 16px; white-space: nowrap; }
+    .mission-label { color: var(--muted); font-size: 13px; }
+    .mission-count { color: var(--accent); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    #stats { display: flex; gap: 8px; }
+    .stat { min-width: 92px; padding: 9px 13px; }
+    .stat-label { display: block; color: var(--muted); font-size: 12px; line-height: 1.2; }
+    .stat-value { display: block; margin-top: 4px; font-size: 24px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
+    #quest { position: absolute; top: 100px; left: 20px; width: 224px; padding: 15px; }
+    .quest-heading { margin: 0; font-size: 15px; font-weight: 600; }
+    .quest-copy { margin: 7px 0 13px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+    #progress { display: flex; gap: 5px; margin-bottom: 13px; }
+    .progress-segment { width: 25px; height: 5px; border-radius: 3px; background: #3a3a3a; transition: background 180ms ease; }
+    .progress-segment.filled { background: var(--accent); }
+    #nearest { color: var(--text); font-size: 13px; line-height: 1.5; }
+    #nearest span { color: var(--accent); font-variant-numeric: tabular-nums; }
+    #combo { position: absolute; left: 50%; bottom: 94px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--control); border-radius: 999px; background: rgba(17,17,17,.92); color: var(--text); font-size: 12px; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 150ms ease; }
+    #combo.visible { opacity: 1; visibility: visible; }
+    #combo-count { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+    #combo-bonus { color: var(--muted); font-variant-numeric: tabular-nums; }
+    #map-panel { position: absolute; top: 100px; right: 20px; width: 164px; padding: 12px; }
+    .map-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 9px; color: var(--muted); font-size: 12px; }
+    .map-heading strong { color: var(--text); font-weight: 500; }
+    #minimap { display: block; width: 140px; height: 140px; border-radius: 8px; background: #183c4b; }
+    #crosshair { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); opacity: 0; transition: opacity 150ms ease; }
+    #crosshair.visible { opacity: .9; }
+    #crosshair::before, #crosshair::after { content: ""; position: absolute; background: #fff; }
+    #crosshair::before { left: 10px; top: 3px; width: 2px; height: 16px; }
+    #crosshair::after { left: 3px; top: 10px; width: 16px; height: 2px; }
+    #hotbar { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 6px; max-width: calc(100vw - 32px); overflow-x: auto; pointer-events: auto; scrollbar-width: none; }
+    #hotbar::-webkit-scrollbar { display: none; }
+    .slot { width: 72px; flex: none; padding: 8px 7px 9px; border: 0; border-radius: 10px; background: rgba(17,17,17,.92); color: var(--muted); text-align: left; cursor: pointer; transition: background 150ms ease, transform 150ms ease; }
+    .slot:hover { background: #2a2a2a; transform: translateY(-2px); }
+    .slot.active { background: #2a2a2a; color: var(--text); }
+    .slot-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+    .slot-gain { min-width: 14px; color: var(--accent); font-size: 9px; text-align: center; opacity: 0; font-variant-numeric: tabular-nums; }
+    .slot-gain.show { opacity: 1; }
+    .slot-number { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+    .swatch { width: 19px; height: 19px; border-radius: 4px; }
+    .slot-name { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-top: 7px; font-size: 12px; white-space: nowrap; }
+    .slot-count { font-size: 10px; color: var(--faint); font-variant-numeric: tabular-nums; }
+    .slot.empty .swatch { opacity: .35; }
+    .slot.empty .slot-count { color: #777777; }
+    #controls-hint { position: absolute; left: 20px; bottom: 20px; max-width: 250px; padding: 10px 12px; color: var(--muted); font-size: 12px; line-height: 1.65; }
+    #controls-hint strong { color: var(--text); font-weight: 500; }
+    #toast { position: absolute; left: 50%; top: 86px; transform: translate(-50%, -8px); padding: 10px 16px; background: #2a2a2a; color: var(--text); border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity 180ms ease, transform 180ms ease; white-space: nowrap; }
+    #toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .modal { position: fixed; inset: 0; display: flex; align-items: center; justify-content: flex-start; padding: 28px; background: rgba(0,0,0,.16); }
+    .modal.hidden { display: none; }
+    .modal-card { width: min(420px, 100%); padding: 28px; border-radius: var(--radius-card); background: #111111; }
+    .menu-card { margin-left: 4px; }
+    .menu-mark { width: 38px; height: 44px; margin-bottom: 22px; }
+    h1 { margin: 0; font-size: 54px; font-weight: 600; letter-spacing: -.055em; line-height: .95; }
+    .menu-lead { margin: 14px 0 24px; color: var(--muted); font-size: 16px; line-height: 1.5; }
+    .objective { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid #2a2a2a; border-bottom: 1px solid #2a2a2a; }
+    .objective svg { width: 28px; height: 32px; flex: none; }
+    .objective strong { display: block; font-size: 15px; font-weight: 500; }
+    .objective small { display: block; margin-top: 5px; color: var(--muted); font-size: 13px; }
+    .primary, .secondary { min-height: 44px; border-radius: var(--radius-control); cursor: pointer; transition: transform 150ms ease, background 150ms ease; }
+    .primary { width: 100%; margin-top: 22px; border: 0; background: #ffffff; color: #111111; font-weight: 600; }
+    .primary:hover { background: #e6e6e6; transform: translateY(-2px); }
+    .primary:disabled { cursor: wait; background: #2a2a2a; color: var(--muted); transform: none; }
+    .secondary { padding: 0 22px; border: 1px solid var(--control); background: transparent; color: var(--text); }
+    .secondary:hover { background: #2a2a2a; transform: translateY(-2px); }
+    .menu-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin-top: 22px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .menu-controls strong { color: var(--text); font-weight: 500; }
+    .modal-title { margin: 0 0 10px; font-size: 30px; font-weight: 600; letter-spacing: -.04em; }
+    .modal-copy { margin: 0 0 20px; color: var(--muted); font-size: 15px; line-height: 1.6; }
+    .result-score { display: flex; align-items: baseline; gap: 8px; margin: 22px 0; }
+    .result-score strong { font-size: 42px; font-weight: 500; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+    .result-score span { color: var(--muted); font-size: 14px; }
+    .result-actions { display: flex; gap: 10px; }
+    .result-actions .primary { margin-top: 0; }
+    .result-actions .secondary { flex: none; }
+    #loading { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 9px 14px; border-radius: 999px; background: #111111; color: var(--muted); font-size: 13px; }
+    #loading.hidden { display: none; }
+    @media (max-width: 900px) {
+      #mission { display: none; }
+      #quest { width: 200px; }
+      #controls-hint { max-width: 210px; }
+    }
+    @media (max-width: 640px) {
+      #topbar { top: 12px; left: 12px; right: 12px; }
+      .brand { padding: 8px 10px; }
+      .brand-sub { display: none; }
+      #stats { gap: 5px; }
+      .stat { min-width: 72px; padding: 8px 10px; }
+      .stat-value { font-size: 20px; }
+      #quest { top: 78px; left: 12px; width: 178px; padding: 12px; }
+      .quest-copy { margin-bottom: 10px; }
+      #map-panel { top: 78px; right: 12px; width: 116px; padding: 9px; }
+      #minimap { width: 98px; height: 98px; }
+      .map-heading { font-size: 11px; }
+      #controls-hint { display: none; }
+      #hotbar { bottom: 12px; gap: 5px; }
+    #combo { bottom: 82px; }
+      .slot { width: 61px; padding: 7px 6px; }
+      .slot-name { font-size: 11px; }
+      .modal { align-items: flex-end; justify-content: center; padding: 16px; background: rgba(0,0,0,.28); }
+      .modal-card { padding: 22px; }
+      .menu-card { margin-left: 0; }
+      h1 { font-size: 46px; }
+      .menu-mark { margin-bottom: 16px; }
+      .menu-lead { margin-bottom: 18px; }
+      .menu-controls { gap: 8px 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: .01ms !important; }
+    }
+    :root {
+      --glass-bg: rgba(18, 24, 32, .38);
+      --glass-bg-strong: rgba(18, 24, 32, .64);
+      --glass-border: rgba(255, 255, 255, .18);
+      --glass-highlight: rgba(255, 255, 255, .28);
+      --glass-shadow: rgba(0, 0, 0, .18);
+      --content-bg: rgba(17, 17, 17, .72);
+      --content-border: rgba(255, 255, 255, .08);
+      --glass-blur: 20px;
+    }
+    body[data-environment='day'] {
+      --text: #102638;
+      --muted: #35505f;
+      --faint: #526b78;
+      --control: rgba(16, 38, 56, .28);
+      --accent: #147fb8;
+      --glass-bg: rgba(238, 244, 248, .32);
+      --glass-bg-strong: rgba(238, 244, 248, .74);
+      --glass-border: rgba(255, 255, 255, .55);
+      --glass-highlight: rgba(255, 255, 255, .75);
+      --glass-shadow: rgba(30, 50, 70, .16);
+      --content-bg: rgba(244, 248, 250, .68);
+      --content-border: rgba(16, 38, 56, .12);
+    }
+    body[data-environment='dusk'] {
+      --text: #fff4ec;
+      --muted: #ead4c8;
+      --faint: #c5aaa0;
+      --control: rgba(255, 220, 200, .24);
+      --accent: #ffd0a8;
+      --glass-bg: rgba(60, 32, 38, .38);
+      --glass-bg-strong: rgba(60, 32, 38, .72);
+      --glass-border: rgba(255, 224, 205, .22);
+      --glass-highlight: rgba(255, 239, 220, .35);
+      --glass-shadow: rgba(35, 15, 20, .24);
+      --content-bg: rgba(40, 25, 30, .72);
+      --content-border: rgba(255, 224, 205, .12);
+    }
+    body[data-environment='night'] {
+      --text: #f2f7ff;
+      --muted: #b4c4d4;
+      --faint: #8fa4b8;
+      --control: rgba(180, 210, 255, .24);
+      --accent: #8de6f5;
+      --glass-bg: rgba(8, 14, 28, .50);
+      --glass-bg-strong: rgba(8, 14, 28, .74);
+      --glass-border: rgba(180, 210, 255, .20);
+      --glass-highlight: rgba(210, 230, 255, .28);
+      --glass-shadow: rgba(0, 0, 0, .35);
+      --content-bg: rgba(8, 14, 28, .78);
+      --content-border: rgba(180, 210, 255, .12);
+    }
+    body[data-environment='underwater'] {
+      --text: #e8fbff;
+      --muted: #b4e2ea;
+      --faint: #8fc4ce;
+      --control: rgba(180, 240, 255, .24);
+      --accent: #8de6f5;
+      --glass-bg: rgba(18, 63, 85, .42);
+      --glass-bg-strong: rgba(18, 63, 85, .68);
+      --glass-border: rgba(180, 240, 255, .24);
+      --glass-highlight: rgba(220, 250, 255, .32);
+      --glass-shadow: rgba(0, 20, 35, .30);
+      --content-bg: rgba(18, 63, 85, .76);
+      --content-border: rgba(180, 240, 255, .14);
+    }
+    .panel {
+      background: var(--content-bg);
+      border: 1px solid var(--content-border);
+      border-radius: 18px;
+      box-shadow: none;
+      backdrop-filter: blur(10px) saturate(1.1);
+      -webkit-backdrop-filter: blur(10px) saturate(1.1);
+    }
+    .brand, #mission, .stat, #hotbar, #combo, #toast, #loading, .modal-card {
+      isolation: isolate;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 rgba(255, 255, 255, .05), 0 12px 32px var(--glass-shadow);
+      backdrop-filter: blur(var(--glass-blur)) saturate(1.3);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.3);
+    }
+    .brand, .stat, .modal-card { position: relative; }
+    .brand, #mission, .stat { border-radius: 16px; }
+    #hotbar { padding: 5px; border-radius: 20px; }
+    #combo { bottom: 104px; border-radius: 999px; }
+    #toast { border-radius: 14px; }
+    #loading { border-radius: 999px; }
+    .brand::before, #mission::before, .stat::before, #hotbar::before, #combo::before, #toast::before, #loading::before, .modal-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border-radius: inherit;
+      background: var(--glass-highlight);
+      opacity: .06;
+      pointer-events: none;
+    }
+    .slot { background: transparent; border: 1px solid transparent; border-radius: 12px; }
+    .slot:hover { background: rgba(255, 255, 255, .08); transform: translateY(-1px); }
+    .slot.active { background: rgba(255, 255, 255, .14); border-color: var(--glass-border); color: var(--text); }
+    .slot.empty .swatch { opacity: .45; }
+    .modal { background: rgba(0, 0, 0, .20); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+    .modal-card { width: min(400px, 100%); padding: 28px; border-radius: 28px; background: var(--glass-bg-strong); }
+    h1 { font-size: 32px; }
+    .objective { padding: 12px; border: 0; border-radius: 14px; background: var(--content-bg); }
+    .primary, .secondary {
+      position: relative;
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(16px) saturate(1.25);
+      -webkit-backdrop-filter: blur(16px) saturate(1.25);
+    }
+    .primary { background: rgba(20, 120, 180, .82); color: #ffffff; }
+    .primary:hover { background: rgba(35, 145, 205, .88); }
+    .primary:disabled { background: var(--glass-bg-strong); color: var(--muted); }
+    .secondary { background: var(--glass-bg); color: var(--text); }
+    body[data-environment='night'] .primary, body[data-environment='underwater'] .primary { background: rgba(76, 179, 240, .82); color: #071522; }
+    body[data-environment='night'] .primary:hover, body[data-environment='underwater'] .primary:hover { background: rgba(110, 205, 250, .88); }
+    @media (max-width: 640px) {
+      h1 { font-size: 28px; }
+      #combo { bottom: 96px; }
+      #hotbar { gap: 4px; padding: 4px; }
+      .slot { width: 52px; padding: 6px 4px; }
+      .slot-name { font-size: 10px; }
+      .slot-number { font-size: 10px; }
+      .slot-gain { min-width: 12px; font-size: 8px; }
+      .swatch { width: 16px; height: 16px; }
+    }
+    @media (prefers-reduced-transparency: reduce) {
+      .panel, .brand, #mission, .stat, #hotbar, #combo, #toast, #loading, .modal-card, .primary, .secondary, .modal {
+        background: var(--content-bg) !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+      }
+    }
+    @media (prefers-contrast: more) {
+      .panel, .brand, #mission, .stat, #hotbar, #combo, #toast, #loading, .modal-card, .primary, .secondary { border-width: 2px; }
+      .slot.active { border-width: 2px; }
+    }
+  </style>
+</head>
+<body data-environment="day">
+  <canvas id="game" aria-label="LUMEN 복셀 게임 화면"></canvas>
+  <div id="hud">
+    <div id="topbar">
+      <div class="brand panel">
+        <svg class="brand-mark" viewBox="0 0 38 44" aria-hidden="true"><polygon points="19,1 35,15 29,39 19,43 8,38 3,15" fill="#4cb3f0"/><polygon points="19,1 19,43 8,38 3,15" fill="#8de6f5"/><polygon points="19,1 35,15 19,20" fill="#d8fbff"/></svg>
+        <div><div class="brand-name">LUMEN</div><div class="brand-sub">복셀 탐험</div></div>
+      </div>
+      <div id="mission" class="panel"><span class="mission-label">수정 수집</span><span id="mission-count" class="mission-count">0 / 6</span></div>
+      <div id="stats">
+        <div class="stat panel"><span class="stat-label">남은 시간</span><strong id="timer" class="stat-value">05:00</strong></div>
+        <div class="stat panel"><span class="stat-label">점수</span><strong id="score" class="stat-value">0</strong></div>
+      </div>
+    </div>
+    <section id="quest" class="panel" aria-label="임무">
+      <h2 class="quest-heading">섬의 빛을 모아라</h2>
+      <p class="quest-copy">반짝이는 수정 6개를<br>5분 안에 찾아보세요.</p>
+      <div id="progress" aria-label="수집 진행도"></div>
+      <div id="nearest">가장 가까운 수정 <span id="nearest-distance">—</span></div>
+    </section>
+    <aside id="map-panel" class="panel" aria-label="섬 지도">
+      <div class="map-heading"><strong>섬 지도</strong><span>N ↑</span></div>
+      <canvas id="minimap" width="280" height="280"></canvas>
+    </aside>
+    <div id="crosshair"></div>
+    <div id="combo" aria-live="polite" aria-hidden="true"><span id="combo-count">COMBO ×2</span><span id="combo-bonus">+0</span></div>
+    <div id="hotbar" aria-label="블록 선택"></div>
+    <div id="controls-hint" class="panel"><strong>WASD</strong> 이동 · <strong>Space</strong> 점프<br><strong>좌클릭</strong> 부수기 · <strong>우클릭</strong> 설치</div>
+    <div id="toast" role="status" aria-live="polite"></div>
+  </div>
+  <section id="menu" class="modal" aria-labelledby="menu-title">
+    <div class="modal-card menu-card">
+      <svg class="menu-mark" viewBox="0 0 38 44" aria-hidden="true"><polygon points="19,1 35,15 29,39 19,43 8,38 3,15" fill="#4cb3f0"/><polygon points="19,1 19,43 8,38 3,15" fill="#8de6f5"/><polygon points="19,1 35,15 19,20" fill="#d8fbff"/></svg>
+      <h1 id="menu-title">LUMEN</h1>
+      <p class="menu-lead">작은 섬에 숨은 빛을 찾아<br>다시 날아오르는 탐험.</p>
+      <div class="objective">
+        <svg viewBox="0 0 38 44" aria-hidden="true"><polygon points="19,1 35,15 29,39 19,43 8,38 3,15" fill="#4cb3f0"/><polygon points="19,1 19,43 8,38 3,15" fill="#8de6f5"/></svg>
+        <div><strong>수정 6개 수집</strong><small>5분 안에 모두 모으면 탐험 성공</small></div>
+      </div>
+      <button id="start-button" class="primary" disabled>세계를 준비하는 중</button>
+      <div class="menu-controls">
+        <span><strong>WASD</strong> 이동 · <strong>Space</strong> 점프</span>
+        <span><strong>마우스</strong> 시점 · <strong>Esc</strong> 일시정지</span>
+        <span><strong>좌클릭</strong> 블록 부수기</span>
+        <span><strong>우클릭</strong> 블록 설치 · <strong>1–6</strong> 선택</span>
+      </div>
+    </div>
+  </section>
+  <section id="pause" class="modal hidden" aria-labelledby="pause-title">
+    <div class="modal-card">
+      <h2 id="pause-title" class="modal-title">잠시 쉬어가세요</h2>
+      <p class="modal-copy">탐험이 일시정지되었습니다.<br>마우스를 다시 클릭하면 이어서 출발합니다.</p>
+      <button id="resume-button" class="primary">탐험 계속하기</button>
+    </div>
+  </section>
+  <section id="result" class="modal hidden" aria-labelledby="result-title">
+    <div class="modal-card">
+      <h2 id="result-title" class="modal-title">탐험 완료</h2>
+      <p id="result-copy" class="modal-copy">섬의 모든 빛을 되찾았습니다.</p>
+      <div class="result-score"><strong id="result-score">0</strong><span>점</span></div>
+      <div class="result-actions">
+        <button id="restart-button" class="primary">다시 탐험하기</button>
+        <button id="menu-button" class="secondary">처음으로</button>
+      </div>
+    </div>
+  </section>
+  <div id="loading">세계를 준비하는 중</div>
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+  </script>
+  <script type="module" src="./game.js?v=55"></script>
+</body>
+</html>
