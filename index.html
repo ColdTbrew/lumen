@@ -289,6 +289,28 @@
       .panel, .brand, #mission, .stat, #hotbar, #combo, #toast, #loading, .modal-card, .primary, .secondary { border-width: 2px; }
       .slot.active { border-width: 2px; }
     }
+    #scoreboard { position: absolute; top: 100px; right: 200px; width: 250px; min-width: 0; padding: 12px; border-radius: 18px; }
+    .scoreboard-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .scoreboard-heading strong { font-size: 14px; font-weight: 600; }
+    .scoreboard-heading span { color: var(--accent); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .scoreboard-grid { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 8px; margin-top: 8px; }
+    .scoreboard-grid span { display: block; color: var(--muted); font-size: 11px; }
+    .scoreboard-grid strong { display: block; margin-top: 3px; }
+    #scoreboard .stat-value { font-size: 18px; }
+    #gem-status { margin-top: 8px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+    .result-breakdown { margin: 12px 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+    .local-scoreboard { margin-top: 16px; }
+    .local-scoreboard h3 { margin: 0 0 8px; font-size: 14px; font-weight: 500; }
+    .local-scoreboard ol { margin: 0; padding-left: 20px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+    .modal-card { max-height: calc(100vh - 32px); overflow-y: auto; }
+    @media (max-width: 1100px) {
+      #scoreboard { top: 300px; right: 20px; }
+    }
+    @media (max-width: 640px) {
+      #scoreboard { top: 72px; left: 12px; right: 12px; width: auto; }
+      #quest, #map-panel { top: 196px; }
+      #toast { top: auto; bottom: 154px; }
+    }
   </style>
 </head>
 <body data-environment="day">
@@ -302,9 +324,17 @@
       <div id="mission" class="panel"><span class="mission-label">수정 수집</span><span id="mission-count" class="mission-count">0 / 6</span></div>
       <div id="stats">
         <div class="stat panel"><span class="stat-label">남은 시간</span><strong id="timer" class="stat-value">05:00</strong></div>
-        <div class="stat panel"><span class="stat-label">점수</span><strong id="score" class="stat-value">0</strong></div>
       </div>
     </div>
+    <section id="scoreboard" class="stat panel" aria-label="점수판">
+      <div class="scoreboard-heading"><strong>점수판</strong><span id="stage-value">Stage 1 / 3</span></div>
+      <div class="scoreboard-grid">
+        <div><span>젬</span><strong id="gem-count" class="stat-value">0 / 6</strong></div>
+        <div><span>Stage</span><strong id="stage-gem-count" class="stat-value">0 / 2</strong></div>
+        <div><span>점수</span><strong id="score" class="stat-value">0</strong></div>
+      </div>
+      <div id="gem-status">Stage 1 · 지면 젬을 찾아</div>
+    </section>
     <section id="quest" class="panel" aria-label="임무">
       <h2 class="quest-heading">섬의 빛을 모아라</h2>
       <p class="quest-copy">반짝이는 수정 6개를<br>5분 안에 찾아보세요.</p>
@@ -316,7 +346,7 @@
       <canvas id="minimap" width="280" height="280"></canvas>
     </aside>
     <div id="crosshair"></div>
-    <div id="combo" aria-live="polite" aria-hidden="true"><span id="combo-count">COMBO ×2</span><span id="combo-bonus">+0</span></div>
+    <div id="combo" aria-live="polite" aria-hidden="true"><span id="combo-count">STREAK ×2</span><span id="combo-bonus">조각 수집</span></div>
     <div id="hotbar" aria-label="블록 선택"></div>
     <div id="controls-hint" class="panel"><strong>WASD</strong> 이동 · <strong>Space</strong> 점프<br><strong>좌클릭</strong> 부수기 · <strong>우클릭</strong> 설치</div>
     <div id="toast" role="status" aria-live="polite"></div>
@@ -351,6 +381,8 @@
       <h2 id="result-title" class="modal-title">탐험 완료</h2>
       <p id="result-copy" class="modal-copy">섬의 모든 빛을 되찾았습니다.</p>
       <div class="result-score"><strong id="result-score">0</strong><span>점</span></div>
+      <div id="result-breakdown" class="result-breakdown"></div>
+      <div class="local-scoreboard"><h3>로컬 최고 기록</h3><ol id="scoreboard-list"></ol></div>
       <div class="result-actions">
         <button id="restart-button" class="primary">다시 탐험하기</button>
         <button id="menu-button" class="secondary">처음으로</button>
@@ -361,6 +393,6 @@
   <script type="importmap">
     {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
   </script>
-  <script type="module" src="./game.js?v=55"></script>
+  <script type="module" src="./game.js?v=57"></script>
 </body>
 </html>

@@ -21,6 +21,12 @@ const crosshair = $('crosshair');
 const toast = $('toast');
 const timerElement = $('timer');
 const scoreElement = $('score');
+const stageValueElement = $('stage-value');
+const gemCountElement = $('gem-count');
+const stageGemCountElement = $('stage-gem-count');
+const gemStatusElement = $('gem-status');
+const scoreboardList = $('scoreboard-list');
+const resultBreakdown = $('result-breakdown');
 const missionCount = $('mission-count');
 const nearestDistance = $('nearest-distance');
 const progress = $('progress');
@@ -165,7 +171,7 @@ for (const light of [hemisphere, ambient, sunLight, fillLight]) light.layers.ena
 
 const WORLD_SIZE = 80;
 const CHUNK_SIZE = 16;
-const MAX_HEIGHT = 36;
+const MAX_HEIGHT = 44;
 const WATER_LEVEL = 3;
 const GAME_DURATION = 300;
 const RENDER_DISTANCE = 44;
@@ -224,7 +230,13 @@ const crystals = [];
 const particles = [];
 const resourceDrops = [];
 const inventory = { [BLOCK.GRASS]: 0, [BLOCK.DIRT]: 0, [BLOCK.STONE]: 0, [BLOCK.SAND]: 0, [BLOCK.WOOD]: 0, [BLOCK.LEAVES]: 0 };
-const FRAGMENT_VALUES = { [BLOCK.GRASS]: 2, [BLOCK.DIRT]: 2, [BLOCK.STONE]: 4, [BLOCK.SAND]: 2, [BLOCK.WOOD]: 4, [BLOCK.LEAVES]: 3 };
+const STAGE_BONUS = { 1: 250, 2: 500, 3: 750 };
+const gemReservedCells = new Set();
+let gemSites = [];
+let gemRandomState = 0;
+let pondCenter = null;
+let initialBlocks = null;
+let hasStartedExpedition = false;
 const pickupGains = { [BLOCK.GRASS]: 0, [BLOCK.DIRT]: 0, [BLOCK.STONE]: 0, [BLOCK.SAND]: 0, [BLOCK.WOOD]: 0, [BLOCK.LEAVES]: 0 };
 const pickupGainExpiresAt = { [BLOCK.GRASS]: 0, [BLOCK.DIRT]: 0, [BLOCK.STONE]: 0, [BLOCK.SAND]: 0, [BLOCK.WOOD]: 0, [BLOCK.LEAVES]: 0 };
 const ambientSystems = { pollen: null, fireflies: null, pollenData: [], fireflyData: [] };
@@ -251,8 +263,10 @@ let environmentMode = 'day';
 let lastFrame = performance.now();
 let scoreValue = 0;
 let collectedCount = 0;
+let currentStage = 1;
+let stageGemCount = 0;
+let stageBonusTotal = 0;
 let comboCount = 0;
-let comboBonus = 0;
 let comboExpiresAt = 0;
 let comboUiKey = '';
 let yaw = 0;
@@ -422,7 +436,7 @@ function heightAt(x, z) {
   const ridgeNoise = 1 - Math.abs(fbm(warpedX * 0.11 + 30, warpedZ * 0.11 - 20) * 2 - 1);
   const ridge = Math.max(0, 1 - Math.abs(distance - 0.32) * 4) * (ridgeNoise - 0.3) * 6;
   const fine = (fbm(x * 0.19, z * 0.19) - 0.5) * 2 * island;
-  return Math.max(0, Math.min(24, Math.floor(1.2 + island * 8 + detail * island + ridge + fine)));
+  return Math.max(0, Math.min(28, Math.floor(1.2 + island * 8 + detail * island + ridge + fine)));
 }
 
 function classifyBiome(height, moisture) {
@@ -620,6 +634,7 @@ function createPond(crystalSpots) {
     return distance(b) - distance(a);
   });
   const pond = options[0];
+  pondCenter = { x: pond.x, z: pond.z };
   for (let dz = -7; dz <= 7; dz += 1) {
     for (let dx = -7; dx <= 7; dx += 1) {
       const distance = Math.hypot(dx, dz);
@@ -681,6 +696,116 @@ function generateTrees(crystalSpots) {
       if (getBlock(x, top + 2, z) === BLOCK.AIR) setRawBlock(x, top + 2, z, BLOCK.LEAVES);
     }
   }
+}
+
+function gemRandom() {
+  gemRandomState = (Math.imul(gemRandomState, 1664525) + 1013904223) >>> 0;
+  return gemRandomState / 4294967296;
+}
+
+function gemSiteExcluded(x, z, ground, surfaceSpots, plans) {
+  if (ground <= WATER_LEVEL + 2) return true;
+  if (Math.hypot(x - spawn.x, z - spawn.z) < 10) return true;
+  if (pondCenter && Math.hypot(x - pondCenter.x, z - pondCenter.z) < 10) return true;
+  if (surfaceSpots.some((spot) => Math.hypot(x - spot.x, z - spot.z) < 6)) return true;
+  if (plans.some((site) => Math.hypot(x - site.x, z - site.z) < 10)) return true;
+  for (let dz = -2; dz <= 2; dz += 1) {
+    for (let dx = -2; dx <= 2; dx += 1) {
+      if (treeTrunks.has(`${x + dx},${z + dz}`)) return true;
+    }
+  }
+  return false;
+}
+
+function gemPadIsFlat(x, z, ground) {
+  for (let dz = -1; dz <= 1; dz += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      if (terrainHeight(x + dx, z + dz) !== ground) return false;
+      if (getBlock(x + dx, ground + 1, z + dz) !== BLOCK.AIR) return false;
+      if (getBlock(x + dx, ground + 2, z + dz) !== BLOCK.AIR) return false;
+    }
+  }
+  return true;
+}
+
+function prepareGemSite(site, kind, amount) {
+  const { x, z, ground } = site;
+  const clearTop = kind === 'climb' ? ground + amount + 3 : ground + 4;
+  for (let dz = -1; dz <= 1; dz += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      reshapeColumn(x + dx, z + dz, ground);
+      for (let y = ground + 1; y < clearTop; y += 1) setRawBlock(x + dx, y, z + dz, BLOCK.AIR);
+    }
+  }
+  if (kind === 'underground') {
+    const gemY = ground - amount;
+    for (let dz = -1; dz <= 1; dz += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        setRawBlock(x + dx, gemY - 1, z + dz, BLOCK.STONE);
+        for (let y = gemY; y <= gemY + 1; y += 1) {
+          setRawBlock(x + dx, y, z + dz, BLOCK.AIR);
+          gemReservedCells.add(`${x + dx},${y},${z + dz}`);
+        }
+      }
+    }
+    return { x, z, ground, baseY: gemY + 1, stage: 2, kind, depth: amount };
+  }
+  const requiredFeet = ground + amount;
+  gemReservedCells.add(`${x},${Math.floor(requiredFeet + 1.15)},${z}`);
+  return { x, z, ground, baseY: requiredFeet + 1.15, stage: 3, kind, lift: amount, requiredFeet };
+}
+
+function findGemSite(kind, amount, surfaceSpots, plans) {
+  let best = null;
+  let bestScore = Infinity;
+  for (let z = 6; z < WORLD_SIZE - 6; z += 2) {
+    for (let x = 6; x < WORLD_SIZE - 6; x += 2) {
+      const ground = terrainHeight(x, z);
+      if (kind === 'underground' && ground < amount + 4) continue;
+      if (kind === 'climb' && ground + amount + 3 >= MAX_HEIGHT) continue;
+      if (!gemPadIsFlat(x, z, ground) || gemSiteExcluded(x, z, ground, surfaceSpots, plans)) continue;
+      const distance = Math.hypot(x - spawn.x, z - spawn.z);
+      const score = distance + gemRandom() * 4;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x, z, ground };
+      }
+    }
+  }
+  if (best) return best;
+  const fallbackIndex = plans.length;
+  const fallbackX = THREE.MathUtils.clamp(spawn.x + 12 + fallbackIndex * 5, 6, WORLD_SIZE - 7);
+  const fallbackZ = THREE.MathUtils.clamp(spawn.z + 10 + fallbackIndex * 4, 6, WORLD_SIZE - 7);
+  if (kind === 'underground') return { x: fallbackX, z: fallbackZ, ground: amount + 5 };
+  const maxGround = MAX_HEIGHT - amount - 4;
+  const ground = Math.max(WATER_LEVEL + 5, Math.min(terrainHeight(fallbackX, fallbackZ), maxGround));
+  return { x: fallbackX, z: fallbackZ, ground };
+}
+
+function planGemSites(surfaceSpots) {
+  gemRandomState = (worldSeed ^ 0x9e3779b9) >>> 0;
+  gemReservedCells.clear();
+  const plans = [];
+  for (let index = 0; index < 2; index += 1) {
+    const spot = surfaceSpots[index] || { x: THREE.MathUtils.clamp(spawn.x + 8 + index * 6, 6, WORLD_SIZE - 7), z: spawn.z };
+    let ground = terrainHeight(spot.x, spot.z);
+    if (ground <= WATER_LEVEL + 2) {
+      ground = Math.max(WATER_LEVEL + 4, heightAt(spot.x, spot.z));
+      reshapeColumn(spot.x, spot.z, ground);
+    }
+    plans.push({ x: spot.x, z: spot.z, ground, baseY: ground + 2.15, stage: 1, kind: 'surface' });
+  }
+  for (let index = 0; index < 2; index += 1) {
+    const amount = index === 0 ? 4 : 7;
+    const site = findGemSite('underground', amount, surfaceSpots, plans);
+    plans.push(prepareGemSite(site, 'underground', amount));
+  }
+  for (let index = 0; index < 2; index += 1) {
+    const amount = index === 0 ? 6 : 8;
+    const site = findGemSite('climb', amount, surfaceSpots, plans);
+    plans.push(prepareGemSite(site, 'climb', amount));
+  }
+  return plans;
 }
 
 function baseColor(type, faceIndex, x = 0, z = 0) {
@@ -928,10 +1053,11 @@ function createCrystals(spots) {
     halo.layers.enable(BLOOM_LAYER);
     halo.scale.set(0.8, 1.2, 0.8);
     group.add(halo);
-    const baseY = spot.h + 2.15;
+    const baseY = spot.baseY ?? spot.h + 2.15;
     group.position.set(spot.x + 0.5, baseY, spot.z + 0.5);
+    group.visible = spot.stage === 1;
     scene.add(group);
-    crystals.push({ group, mesh, halo, baseY, phase: index * 1.7, collected: false });
+    crystals.push({ group, mesh, halo, baseY, phase: index * 1.7, collected: false, stage: spot.stage, kind: spot.kind, depth: spot.depth || 0, lift: spot.lift || 0 });
   });
 }
 
@@ -1460,19 +1586,18 @@ function spawnResourceDrops(x, y, z, type) {
 
 function updateComboUi() {
   const visible = comboCount > 1;
-  const key = `${visible}:${comboCount}:${comboBonus}`;
+  const key = `${visible}:${comboCount}`;
   if (key === comboUiKey) return;
   comboUiKey = key;
   if (!comboElement) return;
   comboElement.classList.toggle('visible', visible);
   comboElement.setAttribute('aria-hidden', String(!visible));
-  comboCountElement.textContent = `COMBO ×${comboCount}`;
-  comboBonusElement.textContent = `+${comboBonus}`;
+  comboCountElement.textContent = `STREAK ×${comboCount}`;
+  comboBonusElement.textContent = '조각 수집';
 }
 
 function resetCombo() {
   comboCount = 0;
-  comboBonus = 0;
   comboExpiresAt = 0;
   updateComboUi();
 }
@@ -1508,16 +1633,9 @@ function registerFragmentPickups(pickedDrops) {
   const gains = new Map();
   for (const pickup of pickedDrops) {
     inventory[pickup.type] = (inventory[pickup.type] || 0) + 1;
-    scoreValue += FRAGMENT_VALUES[pickup.type] || 1;
-    if (gameTime >= comboExpiresAt) {
-      comboCount = 0;
-      comboBonus = 0;
-    }
+    if (gameTime >= comboExpiresAt) comboCount = 0;
     comboCount = Math.min(comboCount + 1, 12);
     comboExpiresAt = gameTime + 3;
-    const bonus = comboCount > 1 ? (comboCount - 1) * 5 : 0;
-    comboBonus += bonus;
-    scoreValue += bonus;
     gains.set(pickup.type, (gains.get(pickup.type) || 0) + 1);
     spawnPickupBurst(pickup.position, pickup.color);
   }
@@ -1587,6 +1705,7 @@ function placeBlock() {
   const y = target.y + target.normal.y;
   const z = target.z + target.normal.z;
   if (x < 0 || x >= WORLD_SIZE || z < 0 || z >= WORLD_SIZE || y <= 0 || y >= MAX_HEIGHT) return;
+  if (gemReservedCells.has(`${x},${y},${z}`)) return;
   if (getBlock(x, y, z) !== BLOCK.AIR || blockTouchesPlayer(x, y, z)) return;
   if ((inventory[selectedBlock] || 0) <= 0) {
     showToast('블록 조각을 먼저 수집해줘');
@@ -1748,31 +1867,67 @@ function showToast(message) {
 }
 
 function collectCrystal(crystal) {
+  if (gameState !== 'playing' || gameTime >= GAME_DURATION || crystal.collected || crystal.stage !== currentStage) return;
   crystal.collected = true;
   crystal.group.visible = false;
   collectedCount += 1;
+  stageGemCount += 1;
   scoreValue += 100;
+  const stageCleared = stageGemCount >= 2;
+  const bonus = stageCleared ? STAGE_BONUS[crystal.stage] || 0 : 0;
+  if (stageCleared) {
+    scoreValue += bonus;
+    stageBonusTotal += bonus;
+  }
   spawnParticles(crystal.group.position.x, crystal.group.position.y, crystal.group.position.z, 0x8de6f5, 20);
-  showToast(`수정 ${collectedCount} / 6 획득 · +100`);
+  if (stageCleared) {
+    const next = currentStage < 3 ? ` · Stage ${currentStage + 1} 잠금 해제` : '';
+    showToast(`Stage ${crystal.stage} 클리어 · +${bonus}${next}`);
+    if (currentStage < 3) {
+      currentStage += 1;
+      stageGemCount = 0;
+    }
+  } else {
+    showToast(`젬 ${collectedCount} / ${crystals.length} 획득 · +100`);
+  }
   playTone(660, 0.12, 'sine', 0.055);
   playTone(880, 0.14, 'sine', 0.045, 0.1);
   playTone(1320, 0.18, 'sine', 0.035, 0.21);
-  if (collectedCount === crystals.length) {
-    scoreValue += Math.floor(Math.max(0, GAME_DURATION - gameTime)) * 10;
-    endGame(true);
+  if (collectedCount === crystals.length) endGame(true);
+}
+
+function hasGemLineOfSight(crystal) {
+  const start = player.position;
+  const end = crystal.group.position;
+  const distance = start.distanceTo(end);
+  if (distance < 0.3) return true;
+  const steps = Math.ceil(distance / 0.25);
+  for (let i = 1; i < steps; i += 1) {
+    const t = i / steps;
+    const x = start.x + (end.x - start.x) * t;
+    const y = start.y + (end.y - start.y) * t;
+    const z = start.z + (end.z - start.z) * t;
+    const type = getBlock(x, y, z);
+    if (type !== BLOCK.AIR && type !== BLOCK.LEAVES) return false;
   }
+  return true;
 }
 
 function updateCrystals(dt) {
   camera.getWorldDirection(rayDirection);
   for (const crystal of crystals) {
-    if (crystal.collected) continue;
+    if (crystal.collected || crystal.stage !== currentStage) {
+      crystal.group.visible = false;
+      continue;
+    }
     const dx = crystal.group.position.x - player.position.x;
     const dy = crystal.group.position.y - player.position.y;
     const dz = crystal.group.position.z - player.position.z;
     const distanceSquared = dx * dx + dy * dy + dz * dz;
     const facing = dx * rayDirection.x + dy * rayDirection.y + dz * rayDirection.z;
-    crystal.group.visible = facing > 0 && distanceSquared < RENDER_DISTANCE * RENDER_DISTANCE;
+    const inRange = facing > 0 && distanceSquared < RENDER_DISTANCE * RENDER_DISTANCE;
+    const lineOfSight = inRange && (crystal.kind !== 'underground' || hasGemLineOfSight(crystal));
+    crystal.group.visible = lineOfSight;
     if (reducedMotion) {
       crystal.group.rotation.y = 0;
       crystal.halo.rotation.y = 0;
@@ -1782,8 +1937,12 @@ function updateCrystals(dt) {
       crystal.halo.rotation.y -= dt * 0.45;
       crystal.group.position.y = crystal.baseY + Math.sin(visualTime * 2 + crystal.phase) * 0.16;
     }
-    if (gameState !== 'playing') continue;
-    if (dx * dx + dz * dz < 2.7 && Math.abs(dy) < 2.4) collectCrystal(crystal);
+    if (gameState !== 'playing' || !lineOfSight) continue;
+    if (dx * dx + dz * dz < 2.7 && Math.abs(dy) < 2.4) {
+      const previousStage = currentStage;
+      collectCrystal(crystal);
+      if (currentStage !== previousStage) break;
+    }
   }
 }
 
@@ -1866,8 +2025,11 @@ function getNearestCrystal() {
   let nearest = null;
   let nearestDistanceValue = Infinity;
   for (const crystal of crystals) {
-    if (crystal.collected) continue;
-    const distance = Math.hypot(crystal.group.position.x - player.position.x, crystal.group.position.z - player.position.z);
+    if (crystal.collected || crystal.stage !== currentStage) continue;
+    const dx = crystal.group.position.x - player.position.x;
+    const dy = crystal.group.position.y - player.position.y;
+    const dz = crystal.group.position.z - player.position.z;
+    const distance = Math.hypot(dx, dy, dz);
     if (distance < nearestDistanceValue) {
       nearestDistanceValue = distance;
       nearest = crystal;
@@ -1883,11 +2045,22 @@ function updateHud() {
   timerElement.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
   scoreElement.textContent = scoreValue.toLocaleString('ko-KR');
   missionCount.textContent = `${collectedCount} / ${crystals.length || 6}`;
+  if (stageValueElement) stageValueElement.textContent = `Stage ${currentStage} / 3`;
+  if (gemCountElement) gemCountElement.textContent = `${collectedCount} / ${crystals.length || 6}`;
+  if (stageGemCountElement) stageGemCountElement.textContent = `${stageGemCount} / 2`;
   updateComboUi();
   updateHotbarCounts();
   Array.from(progress.children).forEach((segment, index) => segment.classList.toggle('filled', index < collectedCount));
   const nearest = getNearestCrystal();
   nearestDistance.textContent = nearest.crystal ? `${Math.round(nearest.distance)}m` : '완료';
+  if (gemStatusElement) {
+    if (collectedCount >= crystals.length) gemStatusElement.textContent = '모든 stage 완료';
+    else if (nearest.crystal) {
+      const crystal = nearest.crystal;
+      const kind = crystal.kind === 'underground' ? `지하 ${crystal.depth}m` : crystal.kind === 'climb' ? `고지대 +${crystal.lift}m` : '지면';
+      gemStatusElement.textContent = `${kind} 젬 · ${Math.round(nearest.distance)}m`;
+    } else gemStatusElement.textContent = `Stage ${currentStage} · 다음 젬을 찾아`;
+  }
 }
 
 function drawMinimap() {
@@ -1899,7 +2072,7 @@ function drawMinimap() {
   const scale = size / WORLD_SIZE;
   const nearest = getNearestCrystal();
   for (const crystal of crystals) {
-    if (crystal.collected) continue;
+    if (crystal.collected || crystal.stage !== currentStage) continue;
     const x = crystal.group.position.x * scale;
     const z = crystal.group.position.z * scale;
     if (crystal === nearest.crystal) {
@@ -1912,6 +2085,28 @@ function drawMinimap() {
       mapContext.lineWidth = 2;
       mapContext.strokeRect(-7, -7, 14, 14);
       mapContext.restore();
+    } else if (crystal.kind === 'underground') {
+      mapContext.beginPath();
+      mapContext.moveTo(x, z + 7);
+      mapContext.lineTo(x - 6, z - 5);
+      mapContext.lineTo(x + 6, z - 5);
+      mapContext.closePath();
+      mapContext.fillStyle = '#8de6f5';
+      mapContext.fill();
+      mapContext.lineWidth = 2;
+      mapContext.strokeStyle = '#111111';
+      mapContext.stroke();
+    } else if (crystal.kind === 'climb') {
+      mapContext.beginPath();
+      mapContext.moveTo(x, z - 7);
+      mapContext.lineTo(x - 6, z + 5);
+      mapContext.lineTo(x + 6, z + 5);
+      mapContext.closePath();
+      mapContext.fillStyle = '#8de6f5';
+      mapContext.fill();
+      mapContext.lineWidth = 2;
+      mapContext.strokeStyle = '#111111';
+      mapContext.stroke();
     } else {
       mapContext.beginPath();
       mapContext.arc(x, z, 5, 0, Math.PI * 2);
@@ -1920,6 +2115,11 @@ function drawMinimap() {
       mapContext.lineWidth = 2;
       mapContext.strokeStyle = '#111111';
       mapContext.stroke();
+    }
+    if (crystal.kind !== 'surface') {
+      mapContext.fillStyle = '#ffffff';
+      mapContext.font = '10px Inter';
+      mapContext.fillText(crystal.kind === 'underground' ? '↓' : '↑', x + 8, z + 3);
     }
   }
   mapContext.save();
@@ -1951,6 +2151,9 @@ function beginExpedition() {
   gameTime = 0;
   scoreValue = 0;
   collectedCount = 0;
+  currentStage = 1;
+  stageGemCount = 0;
+  stageBonusTotal = 0;
   Object.keys(inventory).forEach((key) => { inventory[key] = 0; });
   for (const drop of resourceDrops) scene.remove(drop.mesh);
   resourceDrops.length = 0;
@@ -1962,12 +2165,19 @@ function beginExpedition() {
   pickupSoundStep = 0;
   lastPickupSoundAt = -Infinity;
   updateHotbarCounts();
+  if (hasStartedExpedition && initialBlocks) {
+    blocks.set(initialBlocks);
+    for (let cz = 0; cz < WORLD_SIZE / CHUNK_SIZE; cz += 1) {
+      for (let cx = 0; cx < WORLD_SIZE / CHUNK_SIZE; cx += 1) rebuildChunk(cx, cz);
+    }
+  }
+  hasStartedExpedition = true;
   crystals.forEach((crystal) => {
     crystal.collected = false;
-    crystal.group.visible = true;
+    crystal.group.visible = crystal.stage === 1;
   });
   respawn();
-  const first = crystals.find((crystal) => !crystal.collected);
+  const first = crystals.find((crystal) => !crystal.collected && crystal.stage === currentStage);
   if (first) {
     const dx = first.group.position.x - player.position.x;
     const dz = first.group.position.z - player.position.z;
@@ -1993,6 +2203,41 @@ function resumeExpedition() {
   captureMouse();
 }
 
+function readLocalScores() {
+  try {
+    const value = JSON.parse(localStorage.getItem('lumen-scoreboard-v1') || '[]');
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+function renderLocalScoreboard() {
+  if (!scoreboardList) return;
+  const entries = readLocalScores();
+  scoreboardList.replaceChildren();
+  if (!entries.length) {
+    const item = document.createElement('li');
+    item.textContent = '아직 기록이 없어';
+    scoreboardList.appendChild(item);
+    return;
+  }
+  for (const entry of entries) {
+    const item = document.createElement('li');
+    item.textContent = `${Number(entry.score || 0).toLocaleString('ko-KR')}점 · Stage ${entry.stage || 1} · ${Math.floor(entry.remaining || 0)}초 남음`;
+    scoreboardList.appendChild(item);
+  }
+}
+
+function saveLocalScore(remaining) {
+  const entries = readLocalScores();
+  entries.push({ score: scoreValue, stage: currentStage, collected: collectedCount, seed: worldSeed, remaining: Math.floor(remaining), date: Date.now() });
+  entries.sort((a, b) => b.score - a.score || b.remaining - a.remaining);
+  try {
+    localStorage.setItem('lumen-scoreboard-v1', JSON.stringify(entries.slice(0, 5)));
+  } catch {}
+}
+
 function endGame(won) {
   if (gameState === 'ended') return;
   gameState = 'ended';
@@ -2000,9 +2245,13 @@ function endGame(won) {
   keys.clear();
   crosshair.classList.remove('visible');
   if (document.pointerLockElement) document.exitPointerLock();
+  const remaining = Math.max(0, GAME_DURATION - gameTime);
   $('result-title').textContent = won ? '탐험 완료' : '시간이 끝났습니다';
-  $('result-copy').textContent = won ? '섬의 모든 빛을 되찾았습니다. 남은 시간에 보너스를 더했습니다.' : `수정 ${collectedCount} / ${crystals.length}개를 모았습니다. 다음 탐험에서는 더 멀리 가봐요.`;
+  $('result-copy').textContent = won ? `모든 stage 클리어 · Stage ${currentStage} · 남은 시간 ${Math.floor(remaining)}초` : `Stage ${currentStage} · 젬 ${collectedCount} / ${crystals.length}`;
   $('result-score').textContent = scoreValue.toLocaleString('ko-KR');
+  if (resultBreakdown) resultBreakdown.textContent = `젬 ${collectedCount} × 100 + Stage bonus ${stageBonusTotal} = ${scoreValue}`;
+  if (won) saveLocalScore(remaining);
+  renderLocalScoreboard();
   result.classList.remove('hidden');
 }
 
@@ -2129,20 +2378,23 @@ function init() {
   reshapeSpawn(crystalSpots);
   createPond(crystalSpots);
   generateTrees(crystalSpots);
+  gemSites = planGemSites(crystalSpots);
   for (let cz = 0; cz < WORLD_SIZE / CHUNK_SIZE; cz += 1) {
     for (let cx = 0; cx < WORLD_SIZE / CHUNK_SIZE; cx += 1) rebuildChunk(cx, cz);
   }
   createWaterAndSky();
-  createCrystals(crystalSpots);
-  createFlowers(crystalSpots);
-  createGroundDetails(crystalSpots);
+  createCrystals(gemSites);
+  createFlowers(gemSites);
+  createGroundDetails(gemSites);
   createAmbientParticles();
   createSpawnMarker();
   createContactShadows();
   createMapBase();
+  initialBlocks = blocks.slice();
   createHotbar();
+  renderLocalScoreboard();
   respawn();
-  const first = crystals[0];
+  const first = crystals.find((crystal) => crystal.stage === 1);
   if (first) yaw = Math.atan2(-(first.group.position.x - player.position.x), -(first.group.position.z - player.position.z));
   updateCamera();
   updateEnvironment(0);
